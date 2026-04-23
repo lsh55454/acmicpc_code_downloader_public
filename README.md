@@ -75,3 +75,9 @@ If you see `[WARN] unknown language '...'`, the file is saved as `.txt`. Open an
 ```bash
 python3 main.py --output ../my_solutions
 ```
+
+## License
+
+MIT License. See [LICENSE](LICENSE) for details.
+
+This software is provided "as is", without warranty of any kind. The author is not liable for any damages or issues arising from its use.
