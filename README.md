@@ -7,14 +7,15 @@ Automatically downloads your accepted submissions from [acmicpc.net](https://www
 ```
 solutions/
 ├── 1000/
-│   └── 1000.py
+│   ├── 1000.py                # latest accepted submission
+│   └── 1000_25691636.cpp      # earlier unique implementation
 ├── 1001/
 │   └── 1001.cpp
 └── 2557/
     └── 2557.java
 ```
 
-One file per problem — the most recent accepted submission.
+Per problem: the most recent accepted submission keeps the bare name, and any older unique implementations (different source) are saved with their submission ID. Byte-identical duplicates are skipped.
 
 ## Setup
 
@@ -66,7 +67,7 @@ python3 main.py --delay 2.0
 ```
 
 ### Already-downloaded files are skipped
-Re-running the script is safe — it only downloads problems not already present in the output directory. Use this to incrementally sync new solves.
+Re-running the script is safe — submissions whose target file already exists are skipped without re-fetching, and any newly fetched source whose content matches an existing file in the same problem directory is treated as a duplicate. Use this to incrementally sync new solves.
 
 ### Unknown language warning
 If you see `[WARN] unknown language '...'`, the file is saved as `.txt`. Open an issue or add the language to `LANG_EXT` in `downloader.py`.
