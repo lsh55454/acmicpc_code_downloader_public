@@ -1,3 +1,4 @@
+import hashlib
 import re
 import time
 from pathlib import Path
@@ -9,8 +10,15 @@ BASE_URL = "https://www.acmicpc.net"
 
 LANG_EXT = {
     "C": ".c",
+    "C90": ".c",
+    "C99": ".c",
     "C11": ".c",
+    "C2x": ".c",
     "C (Clang)": ".c",
+    "C90 (Clang)": ".c",
+    "C99 (Clang)": ".c",
+    "C11 (Clang)": ".c",
+    "C2x (Clang)": ".c",
     "C++": ".cpp",
     "C++11": ".cpp",
     "C++14": ".cpp",
@@ -197,15 +205,23 @@ class ACMICPCDownloader:
         return all_submissions
 
     def fetch_source(self, submission_id: int) -> str | None:
+        # Preferred: raw download endpoint returns plain source text
+        try:
+            resp = self._get(f"{BASE_URL}/source/download/{submission_id}")
+            ctype = resp.headers.get("Content-Type", "")
+            if "html" not in ctype.lower() and resp.text:
+                return resp.text
+        except requests.HTTPError:
+            pass
+
+        # Fallback: parse the source view page
         resp = self._get(f"{BASE_URL}/source/{submission_id}")
         soup = BeautifulSoup(resp.text, "html.parser")
 
-        # Raw textarea before CodeMirror initialization
-        textarea = soup.find("textarea", id="code")
+        textarea = soup.find("textarea", attrs={"name": "source"}) or soup.find("textarea", id="code")
         if textarea:
             return textarea.get_text()
 
-        # Fallback: CodeMirror rendered lines
         code_div = soup.find("div", class_="CodeMirror-code")
         if code_div:
             return "\n".join(pre.get_text() for pre in code_div.find_all("pre"))
@@ -216,42 +232,64 @@ class ACMICPCDownloader:
         print(f"Fetching accepted submissions for '{self.username}'...")
         all_subs = self.fetch_all_accepted()
 
-        # Keep only the latest accepted submission per problem (list is newest-first)
-        seen_problems: set[str] = set()
-        unique: list[dict] = []
+        # Group by problem, preserving newest-first order within each group
+        by_problem: dict[str, list[dict]] = {}
         for sub in all_subs:
-            if sub["problem_id"] not in seen_problems:
-                seen_problems.add(sub["problem_id"])
-                unique.append(sub)
+            by_problem.setdefault(sub["problem_id"], []).append(sub)
 
-        print(f"Unique problems solved: {len(unique)}\n")
+        print(f"Unique problems solved: {len(by_problem)}, total accepted submissions: {len(all_subs)}\n")
 
-        downloaded = skipped = failed = 0
+        downloaded = skipped = duplicate = failed = 0
+        i = 0
 
-        for i, sub in enumerate(unique, 1):
-            pid = sub["problem_id"]
-            lang = sub["language"]
-            ext = LANG_EXT.get(lang, ".txt")
-            if ext == ".txt" and lang != "unknown":
-                print(f"  [WARN] unknown language '{lang}' for problem {pid}, saving as .txt")
-
+        for pid, subs in by_problem.items():
             out_dir = self.output_dir / pid
-            out_file = out_dir / f"{pid}{ext}"
 
-            if out_file.exists():
-                skipped += 1
-                continue
+            # Hash any pre-existing files so re-runs and cross-language duplicates are deduped
+            seen_hashes: set[str] = set()
+            if out_dir.exists():
+                for f in out_dir.iterdir():
+                    if f.is_file():
+                        try:
+                            seen_hashes.add(hashlib.sha256(f.read_bytes()).hexdigest())
+                        except OSError:
+                            pass
 
-            print(f"[{i}/{len(unique)}] {pid} ({lang}) -> {out_file}")
-            code = self.fetch_source(sub["submission_id"])
+            for idx, sub in enumerate(subs):
+                i += 1
+                lang = sub["language"]
+                normalized_lang = lang.split("/")[0].strip()
+                ext = LANG_EXT.get(lang) or LANG_EXT.get(normalized_lang, ".txt")
+                if ext == ".txt" and lang != "unknown":
+                    print(f"  [WARN] unknown language '{lang}' for problem {pid}, saving as .txt")
 
-            if code is None:
-                print(f"  -> FAILED to extract source (submission {sub['submission_id']})")
-                failed += 1
-                continue
+                # Latest accepted gets the bare name; older unique implementations are tagged by submission id
+                if idx == 0:
+                    out_file = out_dir / f"{pid}{ext}"
+                else:
+                    out_file = out_dir / f"{pid}_{sub['submission_id']}{ext}"
 
-            out_dir.mkdir(parents=True, exist_ok=True)
-            out_file.write_text(code, encoding="utf-8")
-            downloaded += 1
+                if out_file.exists():
+                    skipped += 1
+                    continue
 
-        print(f"\nDone: {downloaded} downloaded, {skipped} skipped, {failed} failed")
+                print(f"[{i}/{len(all_subs)}] {pid} ({lang}) -> {out_file}")
+                code = self.fetch_source(sub["submission_id"])
+
+                if code is None:
+                    print(f"  -> FAILED to extract source (submission {sub['submission_id']})")
+                    failed += 1
+                    continue
+
+                code_hash = hashlib.sha256(code.encode("utf-8", errors="replace")).hexdigest()
+                if code_hash in seen_hashes:
+                    print(f"  -> duplicate of an existing solution for {pid}, skipping")
+                    duplicate += 1
+                    continue
+
+                seen_hashes.add(code_hash)
+                out_dir.mkdir(parents=True, exist_ok=True)
+                out_file.write_text(code, encoding="utf-8")
+                downloaded += 1
+
+        print(f"\nDone: {downloaded} downloaded, {skipped} skipped, {duplicate} duplicate, {failed} failed")

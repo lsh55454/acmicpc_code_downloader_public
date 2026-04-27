@@ -23,3 +23,6 @@ __pycache__/
 # test & type checker caches
 .pytest_cache/
 .mypy_cache/
+
+# downloaded source code
+solutions/
